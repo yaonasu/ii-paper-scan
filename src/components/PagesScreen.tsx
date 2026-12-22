@@ -264,8 +264,8 @@ export const PagesScreen: React.FC<PagesScreenProps> = ({
 
       <ConfirmDialog
         open={confirmClearOpen}
-        title="すべてのページを削除しますか？"
-        description={`編集中データ（${pages.length} ページ）をメモリから完全に削除します。この操作は取り消せません。`}
+        title="保存データをすべて削除しますか？"
+        description={`全ページ（${pages.length} ページ）と端末内の保存済み作業データを削除します。この操作は取り消せません。`}
         confirmLabel="すべて削除"
         danger
         onConfirm={() => {

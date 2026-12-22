@@ -98,7 +98,7 @@ export default defineConfig(() => {
         manifest: {
           id: './',
           name: 'ii-paper-scan',
-          short_name: 'ii-paper',
+          short_name: 'ii-scan',
           description:
             '完全ローカル処理・広告なし・アカウント不要の無料ドキュメントスキャナー（八百茄子）。',
           lang: 'ja',

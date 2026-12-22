@@ -19,21 +19,36 @@ import {useOfflineStatus} from '@/src/hooks/useOfflineStatus';
 import {usePWAInstall} from '@/src/hooks/usePWAInstall';
 import type {ScanPage} from '@/src/types';
 import {formatBytes} from '@/src/utils/format';
+import type {StorageStatus} from '@/src/utils/storage';
 
 interface SettingsScreenProps {
   pages: ScanPage[];
+  hasDraft: boolean;
+  autoSaveEnabled: boolean;
+  storageStatus: StorageStatus;
+  pendingDeleteAction: 'clear' | 'disable' | null;
   initialSection?: 'license';
   updateAvailable: boolean;
   onApplyUpdate: () => void;
+  onToggleAutoSave: (nextEnabled: boolean) => void;
+  onRetrySave: () => void;
+  onRetryDelete: () => void;
   onClearAll: () => void;
   onBack: () => void;
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   pages,
+  hasDraft,
+  autoSaveEnabled,
+  storageStatus,
+  pendingDeleteAction,
   initialSection,
   updateAvailable,
   onApplyUpdate,
+  onToggleAutoSave,
+  onRetrySave,
+  onRetryDelete,
   onClearAll,
   onBack,
 }) => {
@@ -42,6 +57,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
   const [expandedLib, setExpandedLib] = useState<string | null>(null);
   const [appLicenseExpanded, setAppLicenseExpanded] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [confirmDisableAutoSaveOpen, setConfirmDisableAutoSaveOpen] = useState(false);
   const licenseSectionRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -54,6 +70,66 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
     (sum, p) => sum + p.originalBlob.size + p.warpedBlob.size + p.processedBlob.size,
     0,
   );
+  const canClearData =
+    pages.length > 0 ||
+    hasDraft ||
+    storageStatus.savedPageCount > 0 ||
+    storageStatus.hasSavedDraft ||
+    storageStatus.savedBytes > 0 ||
+    storageStatus.categories.pdfOptions.state === 'saved' ||
+    Boolean(storageStatus.deleteErrorMessage);
+
+  const autoSaveStatusLabel = (() => {
+    if (storageStatus.deleteErrorMessage) return '削除に失敗（残存の可能性あり）';
+    if (storageStatus.hydration === 'unavailable') return '自動保存未対応（メモリ内のみ）';
+    if (storageStatus.writesPaused) return '自動保存一時停止（復元失敗・保護中）';
+    if (!autoSaveEnabled) return '自動保存オフ（メモリ内のみ）';
+    switch (storageStatus.state) {
+      case 'saving':
+        return '保存中…';
+      case 'saved':
+        return '端末内に保存済み';
+      case 'error':
+        return '一部の保存に失敗しました';
+      case 'loading':
+        return '読み込み中…';
+      default:
+        return '自動保存オン（保存データなし）';
+    }
+  })();
+
+  const hasUnsavedRisk =
+    (pages.length > 0 || hasDraft) &&
+    (!autoSaveEnabled ||
+      storageStatus.writesPaused ||
+      storageStatus.state === 'error' ||
+      storageStatus.state === 'unavailable' ||
+      storageStatus.state === 'saving');
+
+  const categoryBadge = (label: string, cat: StorageStatus['categories']['pages']) => {
+    const text =
+      cat.state === 'error'
+        ? '失敗'
+        : cat.state === 'saving' || cat.dirty
+          ? '未完了'
+          : cat.state === 'saved'
+            ? '済'
+            : '—';
+    const cls =
+      cat.state === 'error'
+        ? 'text-red-700 font-semibold'
+        : cat.state === 'saving' || cat.dirty
+          ? 'text-amber-700 font-medium'
+          : cat.state === 'saved'
+            ? 'text-[#0B5242] font-medium'
+            : 'text-[#6B7280]';
+    return (
+      <span className="inline-flex items-center gap-1">
+        <span className="text-[#6B7280]">{label}:</span>
+        <span className={cls}>{text}</span>
+      </span>
+    );
+  };
 
   return (
     <div className="flex min-h-dvh flex-col bg-[#F5F6F7] text-[#111827]">
@@ -105,7 +181,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           {updateAvailable && (
             <div className="mt-4 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs leading-relaxed text-amber-900">
-                新しいバージョンが利用可能です。更新するとページが再読み込みされ、編集中のデータはクリアされます。
+                {hasUnsavedRisk
+                  ? '新しいバージョンが利用可能です。未保存の作業データは更新時に失われるため、PDF出力後の更新をおすすめします。'
+                  : autoSaveEnabled && (pages.length > 0 || hasDraft)
+                    ? '新しいバージョンが利用可能です。更新時はページを再読み込みします（保存済みの作業データは次回起動時に復元されます）。'
+                    : '新しいバージョンが利用可能です。更新するとページが再読み込みされます。'}
               </p>
               <button
                 type="button"
@@ -198,25 +278,139 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
         {/* Data Management */}
         <section className="rounded-2xl border border-[#E2E5E9] bg-white p-5">
           <h2 className="text-base font-semibold text-[#111827]">データ管理</h2>
-          <p className="mt-1.5 text-sm leading-relaxed text-[#4B5563]">
-            撮影画像・台形補正画像・補正済み画像はすべてブラウザのメモリ内のみで保持しており、永続ストレージへの自動保存は行いません。
-          </p>
-          <p className="mt-2 text-xs text-[#6B7280] tabular-nums">
-            現在の保持状況：{pages.length} ページ（画像データ合計 約 {formatBytes(totalBlobBytes)}）
-          </p>
+
+          {/* Auto-save toggle */}
+          <div className="mt-3 flex items-start justify-between gap-4 rounded-xl border border-[#E2E5E9] bg-[#F9FAFB] p-4">
+            <div className="min-w-0 flex-1">
+              <label
+                htmlFor="autosave-toggle"
+                className="block cursor-pointer text-sm font-semibold text-[#111827]"
+              >
+                作業データの自動保存
+              </label>
+              <p className="mt-1 text-xs leading-relaxed text-[#4B5563]">
+                アプリを終了しても、次回起動時に作業を再開できます。
+              </p>
+            </div>
+            <button
+              id="autosave-toggle"
+              type="button"
+              role="switch"
+              aria-checked={autoSaveEnabled}
+              aria-label="作業データの自動保存"
+              onClick={() => {
+                if (autoSaveEnabled) {
+                  setConfirmDisableAutoSaveOpen(true);
+                } else {
+                  onToggleAutoSave(true);
+                }
+              }}
+              className={`relative mt-0.5 inline-flex h-7 w-12 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F6B56] focus-visible:ring-offset-2 ${
+                autoSaveEnabled ? 'bg-[#0F6B56]' : 'bg-[#D1D5DB]'
+              }`}
+            >
+              <span
+                className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                  autoSaveEnabled ? 'translate-x-5' : 'translate-x-0.5'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Storage status & saved volume */}
+          <dl className="mt-3 divide-y divide-[#EEF0F2] text-xs">
+            <div className="flex justify-between gap-4 py-2">
+              <dt className="text-[#6B7280]">自動保存状態</dt>
+              <dd
+                className={`font-medium ${
+                  storageStatus.state === 'error' || storageStatus.deleteErrorMessage
+                    ? 'text-red-700'
+                    : storageStatus.state === 'unavailable' || storageStatus.writesPaused
+                      ? 'text-amber-800'
+                      : 'text-[#111827]'
+                }`}
+              >
+                {autoSaveStatusLabel}
+              </dd>
+            </div>
+            {autoSaveEnabled && storageStatus.hydration === 'ready' && !storageStatus.writesPaused && (
+              <div className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <dt className="text-[#6B7280]">項目別状態</dt>
+                <dd className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                  {categoryBadge('ページ', storageStatus.categories.pages)}
+                  {categoryBadge('編集中', storageStatus.categories.draft)}
+                  {categoryBadge('PDF設定', storageStatus.categories.pdfOptions)}
+                </dd>
+              </div>
+            )}
+            <div className="flex justify-between gap-4 py-2">
+              <dt className="text-[#6B7280]">端末内保存済み</dt>
+              <dd className="text-right font-medium text-[#111827] tabular-nums">
+                {storageStatus.savedPageCount} ページ
+                {storageStatus.hasSavedDraft ? ' ＋ 編集中1件' : ''}
+                （約 {formatBytes(storageStatus.savedBytes)}）
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4 py-2">
+              <dt className="text-[#6B7280]">現在の作業データ（メモリ）</dt>
+              <dd className="text-right font-medium text-[#111827] tabular-nums">
+                {pages.length} ページ
+                {hasDraft ? ' ＋ 編集中1件' : ''}
+                （画像合計 約 {formatBytes(totalBlobBytes)}）
+              </dd>
+            </div>
+          </dl>
+
+          {storageStatus.errorMessage && (
+            <div
+              role="alert"
+              className="mt-3 flex flex-col gap-2 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs leading-relaxed text-red-900"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" aria-hidden="true" />
+                <span>{storageStatus.errorMessage}</span>
+              </div>
+              {storageStatus.deleteErrorMessage && pendingDeleteAction ? (
+                <button
+                  type="button"
+                  onClick={onRetryDelete}
+                  className="flex min-h-[36px] items-center justify-center gap-1.5 self-start rounded-lg bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  削除を再試行
+                </button>
+              ) : (
+                storageStatus.hydration !== 'unavailable' &&
+                (storageStatus.state === 'error' || storageStatus.writesPaused) && (
+                  <button
+                    type="button"
+                    onClick={onRetrySave}
+                    className="flex min-h-[36px] items-center justify-center gap-1.5 self-start rounded-lg bg-red-700 px-3 text-xs font-semibold text-white hover:bg-red-800"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                    {storageStatus.writesPaused ? '復元を再試行' : '保存を再試行'}
+                  </button>
+                )
+              )}
+            </div>
+          )}
+
           <div className="mt-4">
             <button
               type="button"
-              disabled={pages.length === 0}
+              disabled={!canClearData}
               onClick={() => setConfirmClearOpen(true)}
               className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 text-sm font-medium text-red-800 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
               <Trash2 className="h-4 w-4" aria-hidden="true" />
-              編集データをすべて削除
+              保存データをすべて削除
             </button>
           </div>
           <p className="mt-3 text-xs leading-relaxed text-[#6B7280]">
-            ※ アプリ終了時やタブを閉じた際のメモリ消去タイミングはブラウザ・OSの仕様に依存するため、特定の時点での完全な消去を保証するものではありません。
+            ※ 作業データはブラウザ内の IndexedDB にのみ保存され、外部サーバーへ送信されません。ただし、ブラウザやOSによる容量整理・プライベートモード終了等で削除される可能性があるため、永続的な保存は保証されません。大切な書類はPDFとして出力・保管してください。
+          </p>
+          <p className="mt-1.5 text-xs leading-relaxed text-[#6B7280]">
+            ※ 自動保存をオフにした場合も、削除対象は作業データ（画像・編集中データ・PDFファイル名・PDF出力設定）のみで、自動保存オフの設定値、オフライン用キャッシュ、ライセンス文書、出力済みPDFは保持されます。
           </p>
         </section>
 
@@ -228,10 +422,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
           </div>
           <ul className="mt-3 space-y-2 text-sm leading-relaxed text-[#4B5563]">
             <li>・本アプリ自体が撮影画像・PDF・利用者情報を外部サーバーへ送信することはありません。</li>
+            <li>・自動保存がオンの場合、作業データは端末内のブラウザストレージ（IndexedDB）にのみ保存されます。</li>
             <li>・外部AI、OCRサービス、アクセス解析、広告、外部CDN、外部フォントサービスを利用しません。</li>
             <li>・アプリの取得・更新時には配信サーバーとの通信が発生し、GitHub Pages等の配信サービスがセキュリティ目的でIPアドレス等の一般的なアクセス情報を記録する場合があります。</li>
             <li>・カメラへのアクセスは「書類を撮影」画面でのみ行い、画面を離れるとストリームを停止・解放します。</li>
-            <li>・PDF共有は、利用者が明示的に「PDFを共有」ボタンを押した場合のみ実行されます。</li>
+            <li>・PDF出力・共有は、利用者が明示的に「PDFを出力」ボタンを押した場合のみ実行されます。共有先アプリ・サービスでのデータ取り扱いは各共有先の規定に従います。</li>
             <li>・外部サイト（開発元・関連リンク）への遷移は利用者が明示的にリンクを選択した場合のみ通常のブラウザ通信として行われ、遷移先サイトには各サイトのプライバシーポリシーが適用されます。</li>
           </ul>
         </section>
@@ -412,9 +607,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({
       </main>
 
       <ConfirmDialog
+        open={confirmDisableAutoSaveOpen}
+        title="自動保存をオフにしますか？"
+        description="端末内に保存されている作業データ（元画像・補正画像・サムネイル・編集中データ・PDFファイル名・PDF出力設定）をすべて削除します。現在開いている画面のメモリ内データはこのまま残りますが、アプリを閉じると失われます。自動保存オフの設定・オフライン用キャッシュ・ライセンス文書は保持されます。"
+        confirmLabel="オフにして削除"
+        danger
+        onConfirm={() => {
+          onToggleAutoSave(false);
+          setConfirmDisableAutoSaveOpen(false);
+        }}
+        onCancel={() => setConfirmDisableAutoSaveOpen(false)}
+      />
+
+      <ConfirmDialog
         open={confirmClearOpen}
-        title="編集データをすべて削除しますか？"
-        description={`メモリ内の全ページ（${pages.length} ページ）を削除します。この操作は取り消せません。`}
+        title="保存データをすべて削除しますか？"
+        description="現在保持している全ページ・編集中データ・PDF出力設定と、端末内（IndexedDB）の保存データをすべて削除します。自動保存のオン／オフ設定やオフライン用キャッシュ、出力済みPDFは保持されます。"
         confirmLabel="すべて削除"
         danger
         onConfirm={() => {

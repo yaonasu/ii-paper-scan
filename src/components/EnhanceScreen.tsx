@@ -141,14 +141,15 @@ export const EnhanceScreen: React.FC<EnhanceScreenProps> = ({
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={draft.enhance.mode === m}
                     onClick={() => onChangeEnhance({...draft.enhance, mode: m})}
-                    className={`min-h-[40px] rounded-lg px-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`flex min-h-[42px] min-w-0 items-center justify-center rounded-lg px-1 py-1 text-center text-[11px] font-medium leading-tight tracking-[-0.02em] transition-colors lg:px-2 lg:text-xs ${
                       draft.enhance.mode === m
                         ? 'bg-[#0F6B56] text-white'
                         : 'text-gray-300 hover:bg-white/10'
                     }`}
                   >
-                    {ENHANCE_MODE_LABELS[m]}
+                    <span className="max-w-full break-words">{ENHANCE_MODE_LABELS[m]}</span>
                   </button>
                 ))}
               </div>

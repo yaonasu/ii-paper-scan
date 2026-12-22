@@ -48,6 +48,7 @@ export async function generatePdf(
   pages: ScanPage[],
   options: PdfExportOptions,
   onProgress?: (current: number, total: number) => void,
+  shouldCancel?: () => boolean,
 ): Promise<GeneratedPdf> {
   if (pages.length === 0) {
     throw new Error('出力するページがありません。');
@@ -58,9 +59,17 @@ export async function generatePdf(
   let doc: jsPDF | null = null;
 
   for (let i = 0; i < pages.length; i++) {
+    if (shouldCancel?.()) {
+      throw new DOMException('PDF generation cancelled', 'AbortError');
+    }
     onProgress?.(i + 1, pages.length);
     const page = pages[i];
     const sourceCanvas = await blobToCanvas(page.processedBlob);
+    if (shouldCancel?.()) {
+      sourceCanvas.width = 0;
+      sourceCanvas.height = 0;
+      throw new DOMException('PDF generation cancelled', 'AbortError');
+    }
     const scaledCanvas = resizeIfNeeded(sourceCanvas, qualityCfg.maxEdge);
 
     try {
@@ -155,36 +164,74 @@ export function downloadPdfBlob(blob: Blob, filename: string): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function canSharePdf(): boolean {
-  if (typeof navigator === 'undefined' || typeof navigator.canShare !== 'function') {
+export function createPdfFile(blob: Blob, filename: string): File {
+  const safeName = sanitizePdfFilename(filename);
+  return new File([blob], safeName, {type: 'application/pdf'});
+}
+
+export function canSharePdfFile(file: File): boolean {
+  if (
+    typeof navigator === 'undefined' ||
+    typeof navigator.share !== 'function' ||
+    typeof navigator.canShare !== 'function'
+  ) {
     return false;
   }
   try {
-    const probe = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], 'probe.pdf', {
-      type: 'application/pdf',
-    });
-    return navigator.canShare({files: [probe]});
+    return navigator.canShare({files: [file]});
   } catch {
     return false;
   }
 }
 
-export async function sharePdfBlob(blob: Blob, filename: string): Promise<'shared' | 'cancelled'> {
-  const safeName = sanitizePdfFilename(filename);
-  const file = new File([blob], safeName, {type: 'application/pdf'});
-  if (typeof navigator.share !== 'function') {
-    throw new Error('このブラウザは共有機能に対応していません。');
+export function isIOSLike(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/iPad|iPhone|iPod/.test(ua)) return true;
+  // iPadOS 13+ desktop UA
+  return navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
+}
+
+export type SharePdfResult =
+  | {status: 'shared'}
+  | {status: 'cancelled'}
+  | {status: 'unsupported'; error?: unknown}
+  | {status: 'failed'; error?: unknown};
+
+/**
+ * Invoke navigator.share() synchronously inside the caller's user gesture frame
+ * so Safari / iOS user activation does not expire before the share sheet opens.
+ */
+export function sharePdfFile(file: File): Promise<SharePdfResult> {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return Promise.resolve({status: 'unsupported'});
   }
+  let sharePromise: Promise<void>;
   try {
-    await navigator.share({
-      title: safeName,
+    sharePromise = navigator.share({
+      title: file.name,
       files: [file],
     });
-    return 'shared';
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
-      return 'cancelled';
+      return Promise.resolve({status: 'cancelled'});
     }
-    throw err;
+    if (err instanceof DOMException && err.name === 'NotSupportedError') {
+      return Promise.resolve({status: 'unsupported', error: err});
+    }
+    return Promise.resolve({status: 'failed', error: err});
   }
+
+  return sharePromise.then(
+    () => ({status: 'shared'} as const),
+    (err: unknown) => {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return {status: 'cancelled'} as const;
+      }
+      if (err instanceof DOMException && err.name === 'NotSupportedError') {
+        return {status: 'unsupported', error: err} as const;
+      }
+      return {status: 'failed', error: err} as const;
+    },
+  );
 }

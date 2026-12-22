@@ -1,13 +1,13 @@
 import type {
-  AspectPreset,
   OrientationMode,
+  PdfPaperSize,
   Point,
   Quad,
   QuadValidationResult,
 } from '@/src/types';
 
 /** Paper ratios (short / long) using ISO A-series and Japanese JIS B-series dimensions (mm) */
-export const PAPER_MM: Record<Exclude<AspectPreset, 'auto'>, {short: number; long: number}> = {
+export const PAPER_MM: Record<Exclude<PdfPaperSize, 'fit'>, {short: number; long: number}> = {
   a4: {short: 210, long: 297},
   a5: {short: 148, long: 210},
   b4: {short: 257, long: 364},
@@ -176,13 +176,26 @@ export function scaleQuad(quad: Quad, scaleX: number, scaleY: number): Quad {
   ];
 }
 
-/** Compute output warped pixel dimensions based on quad geometry, preset, and orientation */
+/** Determine initial document orientation from average opposite edge lengths of the quad */
+export function detectQuadOrientation(quad: Quad): OrientationMode {
+  const ordered = orderQuadPoints(quad);
+  const avgW = (distance(ordered[0], ordered[1]) + distance(ordered[3], ordered[2])) / 2;
+  const avgH = (distance(ordered[0], ordered[3]) + distance(ordered[1], ordered[2])) / 2;
+  return avgW > avgH ? 'landscape' : 'portrait';
+}
+
+/** Compute output warped pixel dimensions using fixed A4 ratio and explicit orientation */
 export function computeWarpedSize(
   quad: Quad,
-  aspectPreset: AspectPreset,
   orientation: OrientationMode,
   maxOutputEdge = 2480,
 ): {width: number; height: number} {
+  for (const p of quad) {
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
+      throw new Error('四隅座標に不正な数値が含まれています。');
+    }
+  }
+
   const ordered = orderQuadPoints(quad);
   const widthTop = distance(ordered[0], ordered[1]);
   const widthBottom = distance(ordered[3], ordered[2]);
@@ -192,41 +205,19 @@ export function computeWarpedSize(
   const rawW = Math.max(widthTop, widthBottom);
   const rawH = Math.max(heightLeft, heightRight);
 
-  let targetW = Math.max(200, Math.round(rawW));
-  let targetH = Math.max(200, Math.round(rawH));
+  const mm = PAPER_MM.a4;
+  const isLandscape = orientation === 'landscape';
+  const ratio = isLandscape ? mm.long / mm.short : mm.short / mm.long;
 
-  if (aspectPreset !== 'auto') {
-    const mm = PAPER_MM[aspectPreset];
-    const autoLandscape = rawW > rawH;
-    const isLandscape =
-      orientation === 'auto' ? autoLandscape : orientation === 'landscape';
-
-    const ratio = isLandscape ? mm.long / mm.short : mm.short / mm.long;
-    // Anchor on the longer edge to preserve maximum source resolution
-    if (isLandscape) {
-      targetW = Math.max(200, Math.round(Math.max(rawW, rawH * ratio)));
-      targetH = Math.max(200, Math.round(targetW / ratio));
-    } else {
-      targetH = Math.max(200, Math.round(Math.max(rawH, rawW / ratio)));
-      targetW = Math.max(200, Math.round(targetH * ratio));
-    }
-  } else if (orientation !== 'auto') {
-    // Explicit orientation override on auto ratio swaps if mismatched
-    const currentlyLandscape = targetW > targetH;
-    if (
-      (orientation === 'landscape' && !currentlyLandscape) ||
-      (orientation === 'portrait' && currentlyLandscape)
-    ) {
-      const tmp = targetW;
-      targetW = targetH;
-      targetH = tmp;
-    }
-  }
-
-  for (const p of quad) {
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) {
-      throw new Error('四隅座標に不正な数値が含まれています。');
-    }
+  // Anchor on the longer edge to preserve maximum source resolution
+  let targetW: number;
+  let targetH: number;
+  if (isLandscape) {
+    targetW = Math.max(200, Math.round(Math.max(rawW, rawH * ratio)));
+    targetH = Math.max(200, Math.round(targetW / ratio));
+  } else {
+    targetH = Math.max(200, Math.round(Math.max(rawH, rawW / ratio)));
+    targetW = Math.max(200, Math.round(targetH * ratio));
   }
 
   // Cap output edge to avoid exhausting mobile browser canvas memory

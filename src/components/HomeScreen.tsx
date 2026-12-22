@@ -141,7 +141,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <h2 className="text-base font-semibold text-[#111827]">編集中のページ</h2>
                 {pages.length > 0 && (
                   <p className="mt-0.5 text-xs text-[#6B7280] tabular-nums">
-                    {pages.length} ページを保持中（メモリ内）
+                    {pages.length} ページを保持中
                   </p>
                 )}
               </div>
@@ -163,7 +163,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   書類を撮影するとここに並びます
                 </p>
                 <p className="mt-1 text-xs leading-relaxed text-[#6B7280]">
-                  複数ページをまとめて1つのPDFとして保存・共有できます。
+                  複数ページをまとめて1つのPDFとして出力できます。
                 </p>
               </div>
             ) : (

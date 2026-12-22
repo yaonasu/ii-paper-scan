@@ -1,4 +1,4 @@
-import type {AspectPreset, EnhanceMode, PdfMarginMm, PdfPaperSize, PdfQuality} from '@/src/types';
+import type {EnhanceMode, PdfMarginMm, PdfPaperSize, PdfQuality} from '@/src/types';
 
 export function buildDefaultPdfFilename(date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, '0');
@@ -23,14 +23,6 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
-
-export const ASPECT_LABELS: Record<AspectPreset, string> = {
-  auto: '自動推定',
-  a4: 'A4',
-  a5: 'A5',
-  b4: 'B4',
-  b5: 'B5',
-};
 
 export const ENHANCE_MODE_LABELS: Record<EnhanceMode, string> = {
   original: 'オリジナル',

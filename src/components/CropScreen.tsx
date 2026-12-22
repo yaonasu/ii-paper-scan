@@ -1,21 +1,14 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {AlertTriangle, Check, Maximize2, RotateCcw} from 'lucide-react';
+import {AlertTriangle, Check} from 'lucide-react';
 import {SubHeader} from '@/src/components/SubHeader';
-import type {ActiveDraft, AspectPreset, OrientationMode, Point, Quad} from '@/src/types';
-import {ASPECT_LABELS} from '@/src/utils/format';
-import {
-  clampPoint,
-  computeWarpedSize,
-  createFallbackQuad,
-  validateQuad,
-} from '@/src/utils/geometry';
+import type {ActiveDraft, OrientationMode, Point, Quad} from '@/src/types';
+import {clampPoint, computeWarpedSize, validateQuad} from '@/src/utils/geometry';
 
 interface CropScreenProps {
   draft: ActiveDraft;
   onChangeQuad: (quad: Quad) => void;
-  onChangeAspect: (preset: AspectPreset) => void;
+  onCommitQuad: (quad: Quad) => void;
   onChangeOrientation: (orientation: OrientationMode) => void;
-  onRedetect: () => void;
   onRetake: () => void;
   onConfirmWarp: () => void;
   onBack: () => void;
@@ -28,11 +21,9 @@ interface ImageBox {
   height: number;
 }
 
-const ASPECT_OPTIONS: AspectPreset[] = ['auto', 'a4', 'a5', 'b4', 'b5'];
 const ORIENTATION_OPTIONS: {value: OrientationMode; label: string}[] = [
-  {value: 'auto', label: '自動'},
-  {value: 'portrait', label: '縦向き'},
-  {value: 'landscape', label: '横向き'},
+  {value: 'portrait', label: '縦'},
+  {value: 'landscape', label: '横'},
 ];
 
 const CORNER_LABELS = ['左上', '右上', '右下', '左下'];
@@ -40,9 +31,8 @@ const CORNER_LABELS = ['左上', '右上', '右下', '左下'];
 export const CropScreen: React.FC<CropScreenProps> = ({
   draft,
   onChangeQuad,
-  onChangeAspect,
+  onCommitQuad,
   onChangeOrientation,
-  onRedetect,
   onRetake,
   onConfirmWarp,
   onBack,
@@ -53,6 +43,11 @@ export const CropScreen: React.FC<CropScreenProps> = ({
 
   const [stageSize, setStageSize] = useState<{w: number; h: number}>({w: 360, h: 480});
   const [draggingIdx, setDraggingIdx] = useState<number | null>(null);
+  const latestQuadRef = useRef<Quad>(draft.quad);
+
+  useEffect(() => {
+    latestQuadRef.current = draft.quad;
+  }, [draft.quad]);
 
   // Draw the original image once onto a display canvas (capped for smooth GPU rendering)
   useEffect(() => {
@@ -135,8 +130,12 @@ export const CropScreen: React.FC<CropScreenProps> = ({
 
   const estimatedSize = useMemo(() => {
     if (!validation.valid) return null;
-    return computeWarpedSize(draft.quad, draft.aspectPreset, draft.orientation);
-  }, [draft.aspectPreset, draft.orientation, draft.quad, validation.valid]);
+    try {
+      return computeWarpedSize(draft.quad, draft.orientation);
+    } catch {
+      return null;
+    }
+  }, [draft.orientation, draft.quad, validation.valid]);
 
   const displayPts = useMemo(() => draft.quad.map(toDisplay), [draft.quad, toDisplay]);
 
@@ -200,14 +199,18 @@ export const CropScreen: React.FC<CropScreenProps> = ({
     if (draggingIdx !== idx) return;
     e.preventDefault();
     const nextPt = toOriginal(e.clientX, e.clientY);
-    const nextQuad: Quad = [...draft.quad] as Quad;
+    const nextQuad: Quad = [...latestQuadRef.current] as Quad;
     nextQuad[idx] = nextPt;
+    latestQuadRef.current = nextQuad;
     onChangeQuad(nextQuad);
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    if (draggingIdx !== null) {
+      onCommitQuad(latestQuadRef.current);
     }
     setDraggingIdx(null);
   };
@@ -225,10 +228,6 @@ export const CropScreen: React.FC<CropScreenProps> = ({
       ...(isLeft ? {right: 12} : {left: 12}),
     };
   }, [displayPts, draggingIdx, stageSize.w]);
-
-  const handleSelectAll = () => {
-    onChangeQuad(createFallbackQuad(draft.originalWidth, draft.originalHeight, 0.01));
-  };
 
   return (
     <div className="flex h-dvh flex-col bg-[#14171A] text-white">
@@ -356,31 +355,11 @@ export const CropScreen: React.FC<CropScreenProps> = ({
       {/* Bottom Controls Sheet */}
       <div className="shrink-0 border-t border-white/10 bg-[#1B1F23] px-4 py-3 pb-safe">
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
-          {/* Aspect Ratio + Orientation row */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Orientation selector row (縦 / 横 only; aspect ratio fixed to A4 internally) */}
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-xs font-medium text-gray-300">向き</span>
             <div
-              className="flex flex-1 items-center gap-1 overflow-x-auto rounded-xl bg-black/35 p-1"
-              role="group"
-              aria-label="補正後の縦横比"
-            >
-              {ASPECT_OPTIONS.map((opt) => (
-                <button
-                  key={opt}
-                  type="button"
-                  onClick={() => onChangeAspect(opt)}
-                  className={`min-h-[38px] flex-1 rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                    draft.aspectPreset === opt
-                      ? 'bg-[#0F6B56] text-white'
-                      : 'text-gray-300 hover:bg-white/10'
-                  }`}
-                >
-                  {ASPECT_LABELS[opt]}
-                </button>
-              ))}
-            </div>
-
-            <div
-              className="flex items-center gap-1 rounded-xl bg-black/35 p-1"
+              className="grid w-44 grid-cols-2 gap-1 rounded-xl bg-black/35 p-1"
               role="group"
               aria-label="向き"
             >
@@ -388,8 +367,9 @@ export const CropScreen: React.FC<CropScreenProps> = ({
                 <button
                   key={opt.value}
                   type="button"
+                  aria-pressed={draft.orientation === opt.value}
                   onClick={() => onChangeOrientation(opt.value)}
-                  className={`min-h-[38px] rounded-lg px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`min-h-[38px] rounded-lg px-3 text-xs font-medium transition-colors whitespace-nowrap ${
                     draft.orientation === opt.value
                       ? 'bg-white text-[#111827]'
                       : 'text-gray-300 hover:bg-white/10'
@@ -401,38 +381,21 @@ export const CropScreen: React.FC<CropScreenProps> = ({
             </div>
           </div>
 
-          {/* Action buttons */}
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onRedetect}
-              className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-medium text-gray-100 transition-colors hover:bg-white/15 whitespace-nowrap"
-            >
-              <RotateCcw className="h-4 w-4" aria-hidden="true" />
-              自動検知に戻す
-            </button>
-            <button
-              type="button"
-              onClick={handleSelectAll}
-              className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 text-xs font-medium text-gray-100 transition-colors hover:bg-white/15 whitespace-nowrap"
-            >
-              <Maximize2 className="h-4 w-4" aria-hidden="true" />
-              全体
-            </button>
-            <button
-              type="button"
-              onClick={onConfirmWarp}
-              disabled={!validation.valid}
-              className="flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#0F6B56] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0B5242] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
-            >
-              <Check className="h-4 w-4" aria-hidden="true" />
-              <span>台形補正を実行</span>
-            </button>
-          </div>
+          {/* Primary full-width action button */}
+          <button
+            type="button"
+            onClick={onConfirmWarp}
+            disabled={!validation.valid}
+            className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#0F6B56] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#0B5242] disabled:cursor-not-allowed disabled:opacity-40 whitespace-nowrap"
+          >
+            <Check className="h-4 w-4" aria-hidden="true" />
+            <span>台形補正を実行</span>
+          </button>
 
           {estimatedSize && (
             <p className="text-center text-[11px] text-gray-400 tabular-nums">
-              出力サイズ目安：{estimatedSize.width} × {estimatedSize.height} px · {ASPECT_LABELS[draft.aspectPreset]}
+              出力サイズ目安：{estimatedSize.width} × {estimatedSize.height} px ·{' '}
+              {draft.orientation === 'landscape' ? '横' : '縦'}
             </p>
           )}
         </div>

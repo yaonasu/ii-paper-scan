@@ -8,8 +8,8 @@ export interface Point {
 /** Ordered clockwise: [topLeft, topRight, bottomRight, bottomLeft] */
 export type Quad = [Point, Point, Point, Point];
 
-export type AspectPreset = 'auto' | 'a4' | 'a5' | 'b4' | 'b5';
-export type OrientationMode = 'auto' | 'portrait' | 'landscape';
+export type AspectPreset = 'a4';
+export type OrientationMode = 'portrait' | 'landscape';
 export type EnhanceMode = 'original' | 'color' | 'grayscale' | 'bw';
 
 export interface EnhanceSettings {
