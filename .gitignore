@@ -1,0 +1,19 @@
+# Dependencies & build output
+node_modules/
+build/
+dist/
+coverage/
+
+# OS & logs
+.DS_Store
+*.log
+npm-debug.log*
+
+# Local environment files
+.env*
+
+# Platform / AI Studio & unused lockfile / raw attachments
+.aistudio/
+bun.lock
+metadata.json
+public/assets/aistudio/
