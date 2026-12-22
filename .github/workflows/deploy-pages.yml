@@ -1,0 +1,80 @@
+name: Deploy ii-paper-scan to GitHub Pages
+
+on:
+  workflow_dispatch:
+  # Uncomment below after confirming repository settings and approval to deploy automatically:
+  # push:
+  #   branches:
+  #     - main
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Vite 8 requires Node.js ^20.19.0 || >=22.12.0 (verified with Node 22.24.0 / npm 10.9.9).
+          node-version: "22.24.0"
+          cache: "npm"
+
+      - name: Print runtime versions
+        run: |
+          node -v
+          npm -v
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Build static site
+        run: npm run build
+
+      - name: Verify production bundle
+        run: |
+          test -f dist/index.html
+          test -f dist/manifest.webmanifest
+          test -f dist/sw.js
+          test -f dist/favicon.ico
+          test -f dist/apple-touch-icon.png
+          test -f dist/pwa-192x192.png
+          test -f dist/pwa-512x512.png
+          test -f dist/vendor/opencv.js
+          test -f dist/LICENSE
+          test -f dist/THIRD_PARTY_LICENSES.md
+          test -f dist/THIRD_PARTY_NOTICES.txt
+          test -f dist/LICENSE_AUDIT.md
+          test -f dist/PRIVACY.md
+          test ! -e dist/assets/aistudio
+          test ! -e dist/icon.svg
+          test ! -e dist/pwa-maskable-512x512.png
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
